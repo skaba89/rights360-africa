@@ -82,6 +82,8 @@ from app.notifications import router as notifications_router
 app.include_router(notifications_router)
 from app.search import router as search_router
 app.include_router(search_router)
+from app.security import router as security_router
+app.include_router(security_router)
 
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
 def home():
