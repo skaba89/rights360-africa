@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, date
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy import JSON, BigInteger, Integer, Identity, func, Boolean, CheckConstraint, Date, DateTime, ForeignKey, ForeignKeyConstraint, String, Text, Uuid, UniqueConstraint, Index, false, true
+from sqlalchemy import JSON, BigInteger, Integer, Identity, Numeric, func, Boolean, CheckConstraint, Date, DateTime, ForeignKey, ForeignKeyConstraint, String, Text, Uuid, UniqueConstraint, Index, false, true
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 class Base(DeclarativeBase):
@@ -1101,3 +1101,383 @@ class FieldSyncConflict(Base):
     resolved_by: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     detected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+# ── PHASE 8: Media intelligence et IA (migration 0034) ───────────────────────
+# Intelligence layer on top of media_observations (0024) + acoustic_references
+# (0025): authorized sources, anomalies/doublons, revenue forecasts (never
+# auto-billed), legal test corpus, model precision/recall metrics. The existing
+# media_observations + media_reviews keep their schema; new nullable columns
+# (source_id/confidence_score/identification_status on observations;
+# confidence_score on reviews) are added by the migration and set in media.py.
+# The five new tables are accessed via raw SQL in media_intelligence.py.
+
+
+class MediaSource(Base):
+    __tablename__ = "media_sources"
+    __table_args__ = (
+        CheckConstraint("kind IN ('radio','tv','streaming') AND access_type IN ('official','scraped','partner')", name="source_kind_valid"),
+        UniqueConstraint("organization_id", "name", name="source_name_unique"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    access_type: Mapped[str] = mapped_column(String(20), nullable=False, server_default="official")
+    jurisdiction: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=true())
+    created_by: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class MediaAnomaly(Base):
+    __tablename__ = "media_anomalies"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("kind IN ('duplicate','anomaly','missing','mismatch')", name="anomaly_kind_valid"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    observation_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    detail: Mapped[str] = mapped_column(String(500), nullable=False, server_default="")
+    detected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    resolved: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
+    resolved_by: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class MediaRevenueForecast(Base):
+    __tablename__ = "media_revenue_forecasts"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("confidence BETWEEN 0.00 AND 1.00 AND forecast_amount>=0", name="forecast_valid"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    work_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    source_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    period: Mapped[date] = mapped_column(Date, nullable=False)
+    forecast_amount: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
+    confidence: Mapped[float] = mapped_column(Numeric(3, 2), nullable=False)
+    model_version: Mapped[str] = mapped_column(String(40), nullable=False)
+    generated_by: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    generated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class MediaCorpus(Base):
+    __tablename__ = "media_corpus"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("length(label) BETWEEN 1 AND 120", name="corpus_label_valid"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    label: Mapped[str] = mapped_column(String(120), nullable=False)
+    observation_payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+    expected_work_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    created_by: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class MediaMetric(Base):
+    __tablename__ = "media_metrics"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("precision BETWEEN 0 AND 1 AND recall BETWEEN 0 AND 1 AND latency_ms>=0", name="metrics_valid"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    model_version: Mapped[str] = mapped_column(String(40), nullable=False)
+    precision: Mapped[float] = mapped_column(Numeric(5, 4), nullable=False)
+    recall: Mapped[float] = mapped_column(Numeric(5, 4), nullable=False)
+    false_positives: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    latency_ms: Mapped[int] = mapped_column(Integer, nullable=False)
+    cost: Mapped[float] = mapped_column(Numeric(10, 2), nullable=False, server_default="0")
+    measured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+# ── PHASE 9: Data warehouse et BI (migration 0035) ──────────────────────────
+# Lightweight dimensional DW: 4 dimensions (artist/work/operator/period) +
+# 3 facts (broadcast/invoice/distribution) + pipeline_runs (idempotent ETL) +
+# data_catalog + kpi_snapshots. Same Postgres, dw_* tables, RLS-isolated.
+# Populated by the manual-trigger ETL in dw.py (no auto-refresh until the
+# dw_auto_refresh_enabled flag is lifted).
+
+
+class DwDimArtist(Base):
+    __tablename__ = "dw_dim_artist"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("valid_to IS NULL OR valid_to>valid_from", name="dim_artist_validity"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    artist_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    member_number: Mapped[str] = mapped_column(String(50), nullable=False)
+    legal_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    valid_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    valid_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class DwDimWork(Base):
+    __tablename__ = "dw_dim_work"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("valid_to IS NULL OR valid_to>valid_from", name="dim_work_validity"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    work_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    reference: Mapped[str] = mapped_column(String(50), nullable=False)
+    title: Mapped[str] = mapped_column(String(250), nullable=False)
+    category: Mapped[str] = mapped_column(String(30), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    valid_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    valid_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class DwDimOperator(Base):
+    __tablename__ = "dw_dim_operator"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("valid_to IS NULL OR valid_to>valid_from", name="dim_operator_validity"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    operator_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    reference: Mapped[str] = mapped_column(String(50), nullable=False)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    category: Mapped[str] = mapped_column(String(30), nullable=False)
+    valid_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    valid_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class DwDimPeriod(Base):
+    __tablename__ = "dw_dim_period"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("quarter BETWEEN 1 AND 4 AND month BETWEEN 1 AND 12 AND week BETWEEN 1 AND 53", name="period_valid"),
+        UniqueConstraint("organization_id", "date_value", name="period_date_unique"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    date_value: Mapped[date] = mapped_column(Date, nullable=False)
+    year: Mapped[int] = mapped_column(Integer, nullable=False)
+    quarter: Mapped[int] = mapped_column(Integer, nullable=False)
+    month: Mapped[int] = mapped_column(Integer, nullable=False)
+    week: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class DwFactBroadcast(Base):
+    __tablename__ = "dw_fact_broadcast"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("duration_seconds>0", name="fact_broadcast_valid"),
+        UniqueConstraint("organization_id", "observation_id", name="fact_broadcast_obs_unique"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    observation_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    operator_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    period_key: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    aired_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    duration_seconds: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class DwFactInvoice(Base):
+    __tablename__ = "dw_fact_invoice"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("amount_minor>=0", name="fact_invoice_valid"),
+        UniqueConstraint("organization_id", "invoice_id", name="fact_invoice_inv_unique"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    invoice_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    license_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    period_key: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    usage_date: Mapped[date] = mapped_column(Date, nullable=False)
+    amount_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+
+
+class DwFactDistribution(Base):
+    __tablename__ = "dw_fact_distribution"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("gross_minor>=0 AND net_minor>=0 AND commission_minor>=0", name="fact_distribution_valid"),
+        UniqueConstraint("organization_id", "distribution_id", name="fact_distribution_dist_unique"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    distribution_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    declaration_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    period_key: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    gross_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    commission_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    net_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+
+
+class DwPipelineRun(Base):
+    __tablename__ = "dw_pipeline_runs"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("status IN ('running','completed','failed','skipped')", name="pipeline_status_valid"),
+        CheckConstraint("rows_processed>=0", name="pipeline_rows_valid"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    pipeline_name: Mapped[str] = mapped_column(String(60), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    rows_processed: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    checksum: Mapped[str] = mapped_column(String(64), nullable=False)
+    triggered_by: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+
+
+class DwDataCatalog(Base):
+    __tablename__ = "dw_data_catalog"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("kind IN ('dimension','fact','kpi','catalog','pipeline') AND sensitivity IN ('public','internal','confidential','restricted')", name="catalog_valid"),
+        UniqueConstraint("organization_id", "table_name", name="catalog_table_unique"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    table_name: Mapped[str] = mapped_column(String(80), nullable=False)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    description: Mapped[str] = mapped_column(String(500), nullable=False, server_default="")
+    owner_role: Mapped[str] = mapped_column(String(20), nullable=False)
+    sensitivity: Mapped[str] = mapped_column(String(20), nullable=False, server_default="internal")
+    last_updated: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class DwKpiSnapshot(Base):
+    __tablename__ = "dw_kpi_snapshots"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("value_numeric IS NOT NULL OR value_text IS NOT NULL", name="kpi_value_valid"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    kpi_name: Mapped[str] = mapped_column(String(60), nullable=False)
+    value_numeric: Mapped[float | None] = mapped_column(Numeric(18, 2), nullable=True)
+    value_text: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    period: Mapped[str] = mapped_column(String(20), nullable=False)
+    snapshot_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    pipeline_run_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+
+# ── PHASE 10: Interopérabilité internationale (migration 0036) ───────────────
+# CSV/Excel import + structured CSV export, import rejection reports, partner
+# API client registry, outgoing webhooks + delivery ledger, DDEX/WIPO standards
+# stub. No real partner connection or HTTP delivery until
+# interop_partner_access_enabled is lifted.
+
+
+class InteropImportReport(Base):
+    __tablename__ = "interop_import_reports"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("source_format IN ('csv','excel','json') AND status IN ('completed','partial','failed')", name="import_report_valid"),
+        CheckConstraint("total_rows>=accepted_rows+rejected_rows", name="import_rows_valid"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    source_format: Mapped[str] = mapped_column(String(10), nullable=False)
+    source_name: Mapped[str] = mapped_column(String(200), nullable=False, server_default="")
+    total_rows: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    accepted_rows: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    rejected_rows: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    report_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="completed")
+    created_by: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class InteropPartner(Base):
+    __tablename__ = "interop_partners"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("api_version IN ('v1','v2') AND standard IN ('internal','ddex','wipo_connect','cisac')", name="partner_valid"),
+        UniqueConstraint("organization_id", "name", name="partner_name_unique"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    api_version: Mapped[str] = mapped_column(String(10), nullable=False, server_default="v1")
+    base_url: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    credentials_ref: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    standard: Mapped[str] = mapped_column(String(20), nullable=False, server_default="internal")
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
+    created_by: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class InteropWebhook(Base):
+    __tablename__ = "interop_webhooks"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("event IN ('artist.created','work.created','license.approved','payout.executed','document.archived','distribution.closed')", name="webhook_event_valid"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    event: Mapped[str] = mapped_column(String(40), nullable=False)
+    target_url: Mapped[str] = mapped_column(String(500), nullable=False)
+    secret_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=true())
+    created_by: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class InteropWebhookDelivery(Base):
+    __tablename__ = "interop_webhook_deliveries"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("status IN ('pending','success','failed','skipped') AND attempt>=0", name="delivery_valid"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    webhook_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    payload_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="pending")
+    attempt: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    response_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    queued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+# ── PHASE 11: UX/UI premium (migration 0037) ────────────────────────────────
+# Backend surfaces for the UX layer: per-account notifications + user
+# preferences (language FR/EN, theme light/dark). The frontend enhancements
+# (design system, sidebar, i18n, theme toggle, notifications panel, search) are
+# delivered as patches to portal.css / portal.js.
+
+
+class Notification(Base):
+    __tablename__ = "notifications"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("kind IN ('info','warning','success','error')", name="notif_kind_valid"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    account_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False, server_default="info")
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    body: Mapped[str] = mapped_column(String(1000), nullable=False, server_default="")
+    read: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class UserPreference(Base):
+    __tablename__ = "user_preferences"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("language IN ('fr','en') AND theme IN ('light','dark')", name="prefs_valid"),
+    )
+    account_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    language: Mapped[str] = mapped_column(String(2), nullable=False, server_default="fr")
+    theme: Mapped[str] = mapped_column(String(10), nullable=False, server_default="light")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())

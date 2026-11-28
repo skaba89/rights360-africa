@@ -72,6 +72,16 @@ from app.ged import router as ged_router
 app.include_router(ged_router)
 from app.field_mobile import router as field_mobile_router
 app.include_router(field_mobile_router)
+from app.media_intelligence import router as media_intelligence_router
+app.include_router(media_intelligence_router)
+from app.dw import router as dw_router
+app.include_router(dw_router)
+from app.interop import router as interop_router
+app.include_router(interop_router)
+from app.notifications import router as notifications_router
+app.include_router(notifications_router)
+from app.search import router as search_router
+app.include_router(search_router)
 
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
 def home():

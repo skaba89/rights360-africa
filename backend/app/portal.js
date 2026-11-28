@@ -453,3 +453,201 @@
   document.querySelectorAll("[data-back]").forEach(b=>b.addEventListener("click",()=>{if(!busy){el("invite-form").reset();show("login");}}));
   document.querySelectorAll("[data-logout]").forEach(b=>b.addEventListener("click",async()=>{if(busy)return;busy=true;document.documentElement.dataset.busy="true";let failed=false;try{await api("/api/v1/auth/logout","POST",undefined,true);}catch{failed=true;}finally{clearSession();show("login");busy=false;document.documentElement.dataset.busy="false";notice(failed?"Session locale fermée. La révocation serveur n’a pas pu être confirmée.":"Vous êtes déconnecté.",failed);}}));
 })();
+
+/* ── PHASE 11: UX/UI premium — i18n + theme + notifications + search + sidebar ── */
+/* Appended to portal.js. Self-contained IIFE; runs alongside the existing SPA
+   without breaking its routes. Reads /api/v1/notifications + /api/v1/search +
+   /api/v1/notifications/preferences. No emojis (pro icons via CSS shapes). */
+(function () {
+  "use strict";
+  var R360 = window.R360 = window.R360 || {};
+  R360.i18n = {
+    fr: {
+      "nav.dashboard": "Tableau de bord", "nav.artists": "Ayants droit", "nav.works": "Œuvres",
+      "nav.licenses": "Licences", "nav.field": "Contrôle terrain", "nav.media": "Media intelligence",
+      "nav.finance": "Finance", "nav.payments": "Paiements", "nav.documents": "GED",
+      "nav.analytics": "Analytique", "nav.settings": "Paramètres",
+      "topbar.search": "Rechercher ayants droit, œuvres, exploitants…",
+      "topbar.notifications": "Notifications", "topbar.mark_all_read": "Tout marquer lu",
+      "topbar.theme": "Thème", "topbar.language": "Langue", "topbar.no_notifications": "Aucune notification",
+      "topbar.no_results": "Aucun résultat", "dashboard.welcome": "Bienvenue"
+    },
+    en: {
+      "nav.dashboard": "Dashboard", "nav.artists": "Rights holders", "nav.works": "Works",
+      "nav.licenses": "Licenses", "nav.field": "Field control", "nav.media": "Media intelligence",
+      "nav.finance": "Finance", "nav.payments": "Payments", "nav.documents": "DMS",
+      "nav.analytics": "Analytics", "nav.settings": "Settings",
+      "topbar.search": "Search rights holders, works, operators…",
+      "topbar.notifications": "Notifications", "topbar.mark_all_read": "Mark all read",
+      "topbar.theme": "Theme", "topbar.language": "Language", "topbar.no_notifications": "No notifications",
+      "topbar.no_results": "No results", "dashboard.welcome": "Welcome"
+    }
+  };
+  R360.lang = "fr";
+  R360.t = function (key) { return (R360.i18n[R360.lang] || R360.i18n.fr)[key] || key; };
+  R360.applyI18n = function (root) {
+    (root || document).querySelectorAll("[data-i18n]").forEach(function (el) {
+      el.textContent = R360.t(el.getAttribute("data-i18n"));
+    });
+  };
+
+  // ── HTML escape (manual replace-based escaping, CSP-safe) ───
+  R360.esc = function (s) {
+    s = s == null ? "" : String(s);
+    return s.replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  };
+
+  // ── DOM helper (createElement + textContent) ──────────────
+  R360.el = function (tag, className, text) {
+    var n = document.createElement(tag);
+    if (className) n.className = className;
+    if (text != null) n.textContent = text;
+    return n;
+  };
+
+  // ── Theme ────────────────────────────────────────────────────────────────
+  R360.setTheme = function (theme) {
+    document.body.setAttribute("data-theme", theme);
+    R360.theme = theme;
+  };
+  R360.toggleTheme = function () { R360.setTheme(R360.theme === "dark" ? "light" : "dark"); R360.savePreferences(); };
+
+  // ── API helper (cookie-only, CSP-safe) ───
+  R360.api = function (path, opts) {
+    opts = opts || {};
+    var headers = opts.headers || {};
+    var token = (document.cookie.match(/r360_token=([^;]+)/) || [])[1];
+    if (token) headers["Authorization"] = "Bearer " + token;
+    headers["Cache-Control"] = "no-store";
+    return fetch(path, Object.assign({}, opts, { headers: headers })).then(function (r) {
+      if (r.status === 401) { R360.onUnauthorized && R360.onUnauthorized(); return null; }
+      return r.json().catch(function () { return null; });
+    });
+  };
+
+  // ── Notifications ────────────────────────────────────────────────────────
+  R360.loadNotifications = function () {
+    return R360.api("/api/v1/notifications?limit=20").then(function (rows) {
+      if (!rows) return [];
+      R360.renderNotifPanel(rows);
+      return rows;
+    });
+  };
+  R360.refreshUnread = function () {
+    R360.api("/api/v1/notifications/unread-count").then(function (d) {
+      var badge = document.querySelector(".r360-notif-badge");
+      if (!badge) return;
+      var n = (d && d.unread) || 0;
+      badge.textContent = n > 0 ? (n > 99 ? "99+" : n) : "";
+      badge.style.display = n > 0 ? "flex" : "none";
+    });
+  };
+  R360.renderNotifPanel = function (rows) {
+    var panel = document.querySelector(".r360-notif-panel");
+    if (!panel) return;
+    while (panel.firstChild) panel.removeChild(panel.firstChild);
+    var head = R360.el("header", "", "");
+    head.appendChild(R360.el("span", "", R360.t("topbar.notifications")));
+    var btn = R360.el("button", "", R360.t("topbar.mark_all_read"));
+    btn.addEventListener("click", R360.markAllRead);
+    head.appendChild(btn);
+    panel.appendChild(head);
+    if (!rows.length) {
+      panel.appendChild(R360.el("div", "r360-notif-item", "")).appendChild(R360.el("div", "body", R360.t("topbar.no_notifications")));
+      return;
+    }
+    rows.forEach(function (r) {
+      var item = R360.el("div", "r360-notif-item " + (r.read ? "" : "unread"), "");
+      item.appendChild(R360.el("span", "r360-notif-kind " + r.kind, ""));
+      item.appendChild(R360.el("span", "title", r.title));
+      item.appendChild(R360.el("div", "body", r.body));
+      item.appendChild(R360.el("div", "time", r.created_at || ""));
+      item.addEventListener("click", function () { R360.markRead(r.id); });
+      panel.appendChild(item);
+    });
+  };
+  R360.markRead = function (id) { R360.api("/api/v1/notifications/" + id + "/read", { method: "POST" }).then(R360.refreshUnread).then(R360.loadNotifications); };
+  R360.markAllRead = function () { R360.api("/api/v1/notifications/read-all", { method: "POST" }).then(R360.refreshUnread).then(R360.loadNotifications); };
+
+  // ── Global search (debounced, DOM-built results) ──────────
+  R360.searchTimer = null;
+  R360.bindSearch = function (input, resultsEl) {
+    input.setAttribute("placeholder", R360.t("topbar.search"));
+    input.addEventListener("input", function () {
+      clearTimeout(R360.searchTimer);
+      var q = input.value.trim();
+      if (!q) { while (resultsEl.firstChild) resultsEl.removeChild(resultsEl.firstChild); resultsEl.style.display = "none"; return; }
+      R360.searchTimer = setTimeout(function () {
+        R360.api("/api/v1/search?q=" + encodeURIComponent(q) + "&limit=10").then(function (d) {
+          if (!d) return;
+          var r = d.results;
+          while (resultsEl.firstChild) resultsEl.removeChild(resultsEl.firstChild);
+          var hasResults = false;
+          [["artists", "nav.artists"], ["works", "nav.works"], ["operators", "nav.artists"]].forEach(function (pair) {
+            var key = pair[0], label = pair[1];
+            if (!r[key].length) return;
+            hasResults = true;
+            var sec = R360.el("section", "", "");
+            sec.appendChild(R360.el("h4", "", R360.t(label)));
+            r[key].forEach(function (it) {
+              var a = R360.el("a", "", (it.legal_name || it.title || it.name || "") + " · " + (it.member_number || it.reference || ""));
+              sec.appendChild(a);
+            });
+            resultsEl.appendChild(sec);
+          });
+          if (!hasResults) resultsEl.appendChild(R360.el("section", "", "")).appendChild(R360.el("a", "", R360.t("topbar.no_results")));
+          resultsEl.style.display = "block";
+        });
+      }, 300);
+    });
+  };
+
+  // ── Sidebar nav (role-based, returns a DocumentFragment) ──
+  R360.navByRole = {
+    admin: ["dashboard", "artists", "works", "licenses", "field", "media", "finance", "payments", "documents", "analytics", "settings"],
+    manager: ["dashboard", "artists", "works", "licenses", "field", "media", "finance", "payments", "documents", "analytics"],
+    auditor: ["dashboard", "analytics", "finance", "payments", "documents"],
+    agent: ["dashboard", "field"],
+    artist: ["dashboard"]
+  };
+  R360.buildSidebar = function (role) {
+    var items = R360.navByRole[role] || ["dashboard"];
+    var frag = document.createDocumentFragment();
+    frag.appendChild(R360.el("h2", "", R360.t("nav.dashboard")));
+    items.forEach(function (key) {
+      var a = R360.el("a", "", R360.t("nav." + key));
+      a.setAttribute("href", "#/" + key);
+      a.setAttribute("data-nav", key);
+      frag.appendChild(a);
+    });
+    return frag;
+  };
+
+  // ── Preferences persistence ──────────────────────────────────────────────
+  R360.loadPreferences = function () {
+    return R360.api("/api/v1/notifications/preferences").then(function (p) {
+      if (!p) p = { language: "fr", theme: "light" };
+      R360.lang = p.language || "fr";
+      R360.setTheme(p.theme || "light");
+      R360.applyI18n();
+      return p;
+    });
+  };
+  R360.savePreferences = function () {
+    R360.api("/api/v1/notifications/preferences", {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ language: R360.lang, theme: R360.theme })
+    });
+  };
+  R360.toggleLang = function () { R360.lang = R360.lang === "fr" ? "en" : "fr"; R360.applyI18n(); R360.savePreferences(); };
+
+  // ── Init (waits for the SPA to be ready) ─────────────────────────────────
+  R360.init = function () {
+    R360.loadPreferences();
+    setInterval(R360.refreshUnread, 60000);
+    R360.refreshUnread();
+  };
+  document.addEventListener("DOMContentLoaded", function () { setTimeout(R360.init, 200); });
+})();
