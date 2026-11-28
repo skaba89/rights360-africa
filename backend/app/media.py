@@ -73,8 +73,14 @@ def candidates(observation_id:UUID,response:Response,identity=Depends(require_pe
         if observation is None: raise HTTPException(404,"Observation not found")
         rows=conn.execute(text("""SELECT id,title,primary_artist_id FROM works WHERE category='music' AND status='registered'
         AND lower(trim(title))=lower(trim(:title)) ORDER BY id LIMIT 50"""),{"title":observation}).mappings().all()
+        # PHASE 8 — confidence score (metadata-only match -> 0.60, audio unverified) + identification status.
+        status="identified" if len(rows)==1 else ("ambiguous" if rows else "pending")
+        confidence=0.60 if rows else None
+        conn.execute(text("UPDATE media_observations SET confidence_score=:conf, identification_status=:status WHERE id=:id"),
+                     {"conf":confidence,"status":status,"id":observation_id})
+        candidates=[{**dict(r),"confidence_score":0.60,"match_method":"exact_title_metadata"} for r in rows]
     response.headers["Cache-Control"]="no-store"
-    return {"method":"exact_title_metadata","verified_audio":False,"candidates":[dict(r) for r in rows]}
+    return {"method":"exact_title_metadata","verified_audio":False,"identification_status":status,"candidates":candidates}
 
 @router.post("/{observation_id}/review",status_code=201)
 def review(observation_id:UUID,payload:Review,response:Response,identity=Depends(require_permission("media:review"))):
@@ -85,8 +91,13 @@ def review(observation_id:UUID,payload:Review,response:Response,identity=Depends
             require_enabled_module(conn,"works")
             if not conn.execute(text("SELECT EXISTS(SELECT 1 FROM media_observations WHERE id=:id)"),{"id":observation_id}).scalar_one(): raise HTTPException(404,"Observation not found")
             if payload.work_id and not conn.execute(text("SELECT EXISTS(SELECT 1 FROM works WHERE id=:id AND category='music' AND status='registered')"),{"id":payload.work_id}).scalar_one(): raise HTTPException(404,"Eligible work not found")
-            row=conn.execute(text("""INSERT INTO media_reviews(organization_id,observation_id,work_id,decision,reviewed_by)
-            VALUES(:org,:id,:work_id,:decision,:actor) RETURNING *"""),{"org":org,"id":observation_id,"actor":identity["account_id"],**payload.model_dump()}).mappings().one()
+            # PHASE 8 — human review sets confidence: matched=1.0 (verified), unmatched=0.0 (rejected).
+            conf=1.0 if payload.decision=="matched" else 0.0
+            row=conn.execute(text("""INSERT INTO media_reviews(organization_id,observation_id,work_id,decision,confidence_score,reviewed_by)
+            VALUES(:org,:id,:work_id,:decision,:conf,:actor) RETURNING *"""),{"org":org,"id":observation_id,"actor":identity["account_id"],"conf":conf,**payload.model_dump()}).mappings().one()
+            status="identified" if payload.decision=="matched" else "rejected"
+            conn.execute(text("UPDATE media_observations SET identification_status=:status, confidence_score=:conf WHERE id=:id"),
+                         {"status":status,"conf":conf,"id":observation_id})
             audit(conn,identity,"media.reviewed",observation_id)
     except IntegrityError as exc:
         if getattr(exc.orig,"sqlstate",None)=="23505": raise HTTPException(409,"Observation already reviewed") from None
