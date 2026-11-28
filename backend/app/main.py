@@ -76,6 +76,8 @@ from app.media_intelligence import router as media_intelligence_router
 app.include_router(media_intelligence_router)
 from app.dw import router as dw_router
 app.include_router(dw_router)
+from app.interop import router as interop_router
+app.include_router(interop_router)
 
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
 def home():
