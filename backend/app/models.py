@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, date
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy import JSON, BigInteger, Integer, Identity, func, Boolean, CheckConstraint, Date, DateTime, ForeignKey, ForeignKeyConstraint, String, Text, Uuid, UniqueConstraint, Index, false, true
+from sqlalchemy import JSON, BigInteger, Integer, Identity, Numeric, func, Boolean, CheckConstraint, Date, DateTime, ForeignKey, ForeignKeyConstraint, String, Text, Uuid, UniqueConstraint, Index, false, true
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 class Base(DeclarativeBase):
@@ -1101,3 +1101,96 @@ class FieldSyncConflict(Base):
     resolved_by: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     detected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+# ── PHASE 8: Media intelligence et IA (migration 0034) ───────────────────────
+# Intelligence layer on top of media_observations (0024) + acoustic_references
+# (0025): authorized sources, anomalies/doublons, revenue forecasts (never
+# auto-billed), legal test corpus, model precision/recall metrics. The existing
+# media_observations + media_reviews keep their schema; new nullable columns
+# (source_id/confidence_score/identification_status on observations;
+# confidence_score on reviews) are added by the migration and set in media.py.
+# The five new tables are accessed via raw SQL in media_intelligence.py.
+
+
+class MediaSource(Base):
+    __tablename__ = "media_sources"
+    __table_args__ = (
+        CheckConstraint("kind IN ('radio','tv','streaming') AND access_type IN ('official','scraped','partner')", name="source_kind_valid"),
+        UniqueConstraint("organization_id", "name", name="source_name_unique"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    access_type: Mapped[str] = mapped_column(String(20), nullable=False, server_default="official")
+    jurisdiction: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=true())
+    created_by: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class MediaAnomaly(Base):
+    __tablename__ = "media_anomalies"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("kind IN ('duplicate','anomaly','missing','mismatch')", name="anomaly_kind_valid"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    observation_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    detail: Mapped[str] = mapped_column(String(500), nullable=False, server_default="")
+    detected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    resolved: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
+    resolved_by: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class MediaRevenueForecast(Base):
+    __tablename__ = "media_revenue_forecasts"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("confidence BETWEEN 0.00 AND 1.00 AND forecast_amount>=0", name="forecast_valid"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    work_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    source_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    period: Mapped[date] = mapped_column(Date, nullable=False)
+    forecast_amount: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
+    confidence: Mapped[float] = mapped_column(Numeric(3, 2), nullable=False)
+    model_version: Mapped[str] = mapped_column(String(40), nullable=False)
+    generated_by: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    generated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class MediaCorpus(Base):
+    __tablename__ = "media_corpus"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("length(label) BETWEEN 1 AND 120", name="corpus_label_valid"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    label: Mapped[str] = mapped_column(String(120), nullable=False)
+    observation_payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+    expected_work_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    created_by: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class MediaMetric(Base):
+    __tablename__ = "media_metrics"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("precision BETWEEN 0 AND 1 AND recall BETWEEN 0 AND 1 AND latency_ms>=0", name="metrics_valid"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    model_version: Mapped[str] = mapped_column(String(40), nullable=False)
+    precision: Mapped[float] = mapped_column(Numeric(5, 4), nullable=False)
+    recall: Mapped[float] = mapped_column(Numeric(5, 4), nullable=False)
+    false_positives: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    latency_ms: Mapped[int] = mapped_column(Integer, nullable=False)
+    cost: Mapped[float] = mapped_column(Numeric(10, 2), nullable=False, server_default="0")
+    measured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
