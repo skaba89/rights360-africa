@@ -21,6 +21,8 @@ class Visit(BaseModel):
     longitude_e6: StrictInt | None=Field(default=None,ge=-180000000,le=180000000)
     finding: Literal["observed","suspected_noncompliance","followup"]
     notes: str=Field(max_length=2000)
+    mission_id: UUID | None=None   # PHASE 7 — link visit to a planned mission stop
+    device_id: UUID | None=None    # PHASE 7 — link visit to the enrolled device used
 
     @model_validator(mode="after")
     def validate_visit(self):
@@ -31,7 +33,7 @@ class Visit(BaseModel):
         self.visited_at=self.visited_at.astimezone(timezone.utc)
         return self
 
-FIELDS="id,operator_id,agent_id,visited_at,latitude_e6,longitude_e6,finding,notes,license_snapshot,received_at"
+FIELDS="id,operator_id,agent_id,visited_at,latitude_e6,longitude_e6,finding,notes,license_snapshot,license_status,mission_id,device_id,received_at"
 
 @router.get("")
 def visits(response:Response,limit:int=Query(50,ge=1,le=100),offset:int=Query(0,ge=0,le=1000000),identity=Depends(require_permission("field:read"))):
@@ -67,9 +69,13 @@ def submit(payload:Visit,response:Response,identity=Depends(require_permission("
         licenses=conn.execute(text("""SELECT id,reference,status,starts_on,ends_on,usage_type,territory
           FROM exploitation_licenses WHERE operator_id=:id ORDER BY id LIMIT 101"""),{"id":payload.operator_id}).mappings().all()
         snapshot={"as_of":datetime.now(timezone.utc).isoformat(),"truncated":len(licenses)>100,"records":[dict(r) for r in licenses[:100]],"historical_status_verified":False}
-        row=conn.execute(text(f"""INSERT INTO field_visits(id,organization_id,operator_id,agent_id,visited_at,latitude_e6,longitude_e6,finding,notes,payload_hash,license_snapshot)
-          VALUES(:id,:org,:operator_id,:agent,:visited_at,:latitude_e6,:longitude_e6,:finding,:notes,:digest,CAST(:snapshot AS json)) ON CONFLICT(id) DO NOTHING RETURNING {FIELDS}"""),
-          {"org":org,"agent":identity["account_id"],"digest":digest,"snapshot":json.dumps(snapshot,default=str),**payload.model_dump()}).mappings().one_or_none()
+        # PHASE 7 — derive license_status from the snapshot (valid / expired / none).
+        today=payload.visited_at.date()
+        active=any((r.get("status")=="active") and (r.get("ends_on") is None or r["ends_on"]>=today) for r in licenses)
+        license_status="valid" if active else ("expired" if licenses else "none")
+        row=conn.execute(text(f"""INSERT INTO field_visits(id,organization_id,operator_id,agent_id,visited_at,latitude_e6,longitude_e6,finding,notes,payload_hash,license_snapshot,license_status,mission_id,device_id)
+          VALUES(:id,:org,:operator_id,:agent,:visited_at,:latitude_e6,:longitude_e6,:finding,:notes,:digest,CAST(:snapshot AS json),:license_status,:mission_id,:device_id) ON CONFLICT(id) DO NOTHING RETURNING {FIELDS}"""),
+          {"org":org,"agent":identity["account_id"],"digest":digest,"snapshot":json.dumps(snapshot,default=str),"license_status":license_status,**payload.model_dump()}).mappings().one_or_none()
         if row is None: raise HTTPException(409,"Visit identifier conflict")
         audit(conn,identity,"field.visit_recorded",payload.id)
     response.headers["Cache-Control"]="no-store"
