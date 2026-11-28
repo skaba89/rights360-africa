@@ -86,6 +86,8 @@ from app.security import router as security_router
 app.include_router(security_router)
 from app.ops import router as ops_router
 app.include_router(ops_router)
+from app.commerce import router as commerce_router
+app.include_router(commerce_router)
 
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
 def home():

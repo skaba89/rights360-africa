@@ -1590,3 +1590,89 @@ class OpsBackupRun(Base):
     checksum: Mapped[str | None] = mapped_column(String(64), nullable=True)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+# ── PHASE 14: Commercialisation SaaS (migration 0040) ───────────────────────
+# Modular SaaS layer: plans catalog, subscriptions, quota usage, demo instances,
+# contracts (CGU/SLA). Data export (réversibilité) via commerce.py /export.
+
+
+class SaasPlan(Base):
+    __tablename__ = "saas_plans"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("tier IN ('free','starter','pro','enterprise') AND billing_cycle IN ('monthly','yearly')", name="plan_tier_valid"),
+        UniqueConstraint("tier", name="plan_tier_unique"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    name: Mapped[str] = mapped_column(String(60), nullable=False)
+    tier: Mapped[str] = mapped_column(String(20), nullable=False)
+    price_minor: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    currency: Mapped[str] = mapped_column(String(3), nullable=False, server_default="XOF")
+    billing_cycle: Mapped[str] = mapped_column(String(10), nullable=False, server_default="monthly")
+    module_set: Mapped[dict] = mapped_column(JSON, nullable=False)
+    max_users: Mapped[int] = mapped_column(Integer, nullable=False, server_default="5")
+    max_works: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1000")
+    storage_gb: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=true())
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class SaasSubscription(Base):
+    __tablename__ = "saas_subscriptions"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("status IN ('trialing','active','past_due','canceled')", name="sub_status_valid"),
+        UniqueConstraint("organization_id", name="sub_org_unique"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    plan_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="trialing")
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    current_period_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    canceled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class SaasQuotaUsage(Base):
+    __tablename__ = "saas_quota_usage"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("resource IN ('users','works','storage_gb','operators','licenses') AND used>=0 AND limit_value>=0", name="quota_valid"),
+        UniqueConstraint("organization_id", "resource", "period", name="quota_resource_unique"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    resource: Mapped[str] = mapped_column(String(30), nullable=False)
+    used: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    limit_value: Mapped[int] = mapped_column(Integer, nullable=False)
+    period: Mapped[str] = mapped_column(String(10), nullable=False, server_default="current")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class SaasDemoInstance(Base):
+    __tablename__ = "saas_demo_instances"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("status IN ('active','expired','purged') AND template LIKE '%_synthetic'", name="demo_valid"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    template: Mapped[str] = mapped_column(String(40), nullable=False, server_default="bgda_synthetic")
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="active")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class SaasContract(Base):
+    __tablename__ = "saas_contracts"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("contract_type IN ('cgu','sla','privacy','reversibility')", name="contract_type_valid"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    contract_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    version: Mapped[str] = mapped_column(String(20), nullable=False)
+    accepted_by: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    accepted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
