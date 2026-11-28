@@ -1,0 +1,60 @@
+# PHASE 13 — Caddy reverse proxy for Rights360 Africa (DEV/REC/PROD)
+# 3 isolated environments on ports 8500 (dev) / 8501 (rec) / 8502 (prod).
+# REC is restricted to VPN/IP allowlist; PROD requires explicit authorization.
+# Apply: `caddy run --config ops/Caddyfile` (or via compose caddy service).
+# **Do NOT modify other DSIG apps on the VPS — this config is scoped to
+# rights360-* upstreams only.**
+
+# ── Global options ──────────────────────────────────────────────────────────
+{
+	email ops@rights360.africa
+	# Rotate logs (Caddy built-in). CPU/RAM/disk via ops/supervision.sh.
+}
+
+# ── PROD (public HTTPS) ────────────────────────────────────────────────────
+prod.rights360.africa {
+	reverse_proxy 127.0.0.1:8502 {
+		header_up X-Env prod
+		header_up X-Real-IP {remote_host}
+	}
+	# Strict security headers (mirror the app CSP).
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+	}
+	log {
+		output file /var/log/caddy/rights360-prod.log {
+			roll_size 100mb
+			roll_keep 10
+			roll_keep_for 720h
+		}
+	}
+}
+
+# ── REC (restricted — VPN/IP allowlist only) ───────────────────────────────
+rec.rights360.africa {
+	# @rec_allowlist — only the office VPN egress + CI runner IPs.
+	@rec_allowlist remote_ip 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
+	handle @rec_allowlist {
+		reverse_proxy 127.0.0.1:8501 {
+			header_up X-Env rec
+			header_up X-Real-IP {remote_host}
+		}
+	}
+	# Everything else: 403.
+	respond "Forbidden — REC restricted to VPN/IP allowlist" 403
+	log {
+		output file /var/log/caddy/rights360-rec.log {
+			roll_size 50mb
+			roll_keep 10
+		}
+	}
+}
+
+# ── DEV (internal — not publicly exposed; localhost only) ──────────────────
+dev.rights360.africa {
+	# DEV is never reverse-proxied publicly; access via SSH tunnel or localhost:8500.
+	respond "DEV is not publicly exposed — use SSH tunnel to 127.0.0.1:8500" 403
+}

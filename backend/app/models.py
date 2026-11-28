@@ -1552,3 +1552,41 @@ class SbomComponent(Base):
     license: Mapped[str | None] = mapped_column(String(80), nullable=True)
     supplier: Mapped[str | None] = mapped_column(String(120), nullable=True)
     added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+# ── PHASE 13: Industrialisation OVH (migration 0039) ────────────────────────
+# Ops tracking surfaces: health-check history + backup-run ledger. The actual
+# ops scripts (Caddyfile, encrypted backup, supervision/Telegram, release/
+# rollback) live in ops/; this is the backend tracking + read surface.
+
+
+class OpsHealthCheck(Base):
+    __tablename__ = "ops_health_checks"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("component IN ('database','storage','migration','cache','api') AND status IN ('ok','degraded','down')", name="health_check_valid"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    component: Mapped[str] = mapped_column(String(30), nullable=False)
+    status: Mapped[str] = mapped_column(String(10), nullable=False)
+    detail: Mapped[str] = mapped_column(String(500), nullable=False, server_default="")
+    latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class OpsBackupRun(Base):
+    __tablename__ = "ops_backup_runs"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("env IN ('dev','rec','prod') AND kind IN ('full','incremental','config') AND status IN ('success','failed','partial','running')", name="backup_run_valid"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    env: Mapped[str] = mapped_column(String(10), nullable=False)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False, server_default="full")
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    duration_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    checksum: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
