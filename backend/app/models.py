@@ -988,3 +988,116 @@ class DocumentMetadata(Base):
     value: Mapped[str] = mapped_column(Text, nullable=False)
     created_by: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+# ── PHASE 7: Contrôle terrain et mobile (migration 0033) ─────────────────────
+# Enterprise field operations: missions/tournées, mission stops, enrolled
+# devices, visit attachments (photos/justificatifs), report signatures, sync
+# conflict ledger. The existing field_visits (0023) keeps its schema; new
+# nullable columns (license_status/mission_id/device_id on field_visits) are
+# added by the migration and set in field_control.py submit(). The six new
+# tables are accessed via raw SQL in field_mobile.py.
+
+
+class FieldMission(Base):
+    __tablename__ = "field_missions"
+    __table_args__ = (
+        CheckConstraint("status IN ('planned','active','completed','cancelled')", name="mission_status_valid"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    agent_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="planned")
+    planned_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    created_by: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class FieldMissionStop(Base):
+    __tablename__ = "field_mission_stops"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        ForeignKeyConstraint(["mission_id"], ["field_missions.id"], ondelete="CASCADE"),
+        UniqueConstraint("organization_id", "mission_id", "sequence", name="stop_sequence_unique"),
+        CheckConstraint("sequence>0 AND status IN ('pending','done','skipped')", name="stop_valid"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    mission_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    operator_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    sequence: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="pending")
+    notes: Mapped[str] = mapped_column(String(2000), nullable=False, server_default="")
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class FieldDevice(Base):
+    __tablename__ = "field_devices"
+    __table_args__ = (
+        CheckConstraint("platform IN ('android','ios','web')", name="device_platform_valid"),
+        UniqueConstraint("organization_id", "fingerprint", name="device_fingerprint_unique"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    agent_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    device_label: Mapped[str] = mapped_column(String(120), nullable=False)
+    platform: Mapped[str] = mapped_column(String(10), nullable=False)
+    fingerprint: Mapped[str] = mapped_column(String(128), nullable=False)
+    enrolled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    last_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class FieldVisitAttachment(Base):
+    __tablename__ = "field_visit_attachments"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        ForeignKeyConstraint(["visit_id"], ["field_visits.id"], ondelete="CASCADE"),
+        CheckConstraint("kind IN ('photo','justificatif') AND size_bytes BETWEEN 1 AND 10485760", name="attachment_valid"),
+        UniqueConstraint("organization_id", "visit_id", "sha256", name="attachment_dedup_unique"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    visit_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    object_key: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    created_by: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+
+
+class FieldVisitSignature(Base):
+    __tablename__ = "field_visit_signatures"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        ForeignKeyConstraint(["visit_id"], ["field_visits.id"], ondelete="CASCADE"),
+        CheckConstraint("length(signature_hash)=64", name="signature_hash_valid"),
+        UniqueConstraint("organization_id", "visit_id", name="signature_visit_unique"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    visit_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    signer_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    signer_role: Mapped[str] = mapped_column(String(20), nullable=False)
+    signature_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    signed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class FieldSyncConflict(Base):
+    __tablename__ = "field_sync_conflicts"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("conflict_kind IN ('duplicate','diverged','timestamp')", name="conflict_kind_valid"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    visit_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    conflict_kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    server_payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+    client_payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+    resolved: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
+    resolved_by: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    detected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
