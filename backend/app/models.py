@@ -1368,3 +1368,81 @@ class DwKpiSnapshot(Base):
     period: Mapped[str] = mapped_column(String(20), nullable=False)
     snapshot_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     pipeline_run_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+
+# ── PHASE 10: Interopérabilité internationale (migration 0036) ───────────────
+# CSV/Excel import + structured CSV export, import rejection reports, partner
+# API client registry, outgoing webhooks + delivery ledger, DDEX/WIPO standards
+# stub. No real partner connection or HTTP delivery until
+# interop_partner_access_enabled is lifted.
+
+
+class InteropImportReport(Base):
+    __tablename__ = "interop_import_reports"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("source_format IN ('csv','excel','json') AND status IN ('completed','partial','failed')", name="import_report_valid"),
+        CheckConstraint("total_rows>=accepted_rows+rejected_rows", name="import_rows_valid"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    source_format: Mapped[str] = mapped_column(String(10), nullable=False)
+    source_name: Mapped[str] = mapped_column(String(200), nullable=False, server_default="")
+    total_rows: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    accepted_rows: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    rejected_rows: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    report_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="completed")
+    created_by: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class InteropPartner(Base):
+    __tablename__ = "interop_partners"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("api_version IN ('v1','v2') AND standard IN ('internal','ddex','wipo_connect','cisac')", name="partner_valid"),
+        UniqueConstraint("organization_id", "name", name="partner_name_unique"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    api_version: Mapped[str] = mapped_column(String(10), nullable=False, server_default="v1")
+    base_url: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    credentials_ref: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    standard: Mapped[str] = mapped_column(String(20), nullable=False, server_default="internal")
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
+    created_by: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class InteropWebhook(Base):
+    __tablename__ = "interop_webhooks"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("event IN ('artist.created','work.created','license.approved','payout.executed','document.archived','distribution.closed')", name="webhook_event_valid"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    event: Mapped[str] = mapped_column(String(40), nullable=False)
+    target_url: Mapped[str] = mapped_column(String(500), nullable=False)
+    secret_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=true())
+    created_by: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class InteropWebhookDelivery(Base):
+    __tablename__ = "interop_webhook_deliveries"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("status IN ('pending','success','failed','skipped') AND attempt>=0", name="delivery_valid"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    webhook_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    payload_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="pending")
+    attempt: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    response_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    queued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
