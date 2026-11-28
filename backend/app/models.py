@@ -1481,3 +1481,74 @@ class UserPreference(Base):
     language: Mapped[str] = mapped_column(String(2), nullable=False, server_default="fr")
     theme: Mapped[str] = mapped_column(String(10), nullable=False, server_default="light")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+# ── PHASE 12: Cybersécurité et DevSecOps (migration 0038) ────────────────────
+# DevSecOps tracking surfaces: security event log, secrets registry (metadata
+# only — never the values), vulnerability findings (SAST/SCA), SBOM. The
+# posture endpoint (security.py) explicitly lists verified vs. pending controls
+# (declared_invulnerable: false).
+
+
+class SecurityEvent(Base):
+    __tablename__ = "security_events"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("severity IN ('info','low','medium','high','critical')", name="sec_event_severity_valid"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    event_kind: Mapped[str] = mapped_column(String(40), nullable=False)
+    severity: Mapped[str] = mapped_column(String(10), nullable=False, server_default="info")
+    detail: Mapped[str] = mapped_column(String(1000), nullable=False, server_default="")
+    actor: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    ip_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class SecretsRegistry(Base):
+    __tablename__ = "secrets_registry"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("kind IN ('api_key','db_password','signing_key','oauth_secret','storage_credentials','other')", name="secret_kind_valid"),
+        UniqueConstraint("organization_id", "key_name", name="secret_key_unique"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    key_name: Mapped[str] = mapped_column(String(80), nullable=False)
+    kind: Mapped[str] = mapped_column(String(30), nullable=False)
+    rotation_due_at: Mapped[date | None] = mapped_column(Date, nullable=True)
+    last_rotated_at: Mapped[date | None] = mapped_column(Date, nullable=True)
+    owner_role: Mapped[str] = mapped_column(String(20), nullable=False, server_default="admin")
+    notes: Mapped[str] = mapped_column(String(500), nullable=False, server_default="")
+
+
+class VulnerabilityFinding(Base):
+    __tablename__ = "vulnerability_findings"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("severity IN ('info','low','medium','high','critical') AND status IN ('open','accepted','resolved','false_positive')", name="vuln_valid"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    scanner: Mapped[str] = mapped_column(String(40), nullable=False)
+    severity: Mapped[str] = mapped_column(String(10), nullable=False)
+    cve: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    component: Mapped[str] = mapped_column(String(120), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="open")
+    detected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class SbomComponent(Base):
+    __tablename__ = "sbom_components"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        UniqueConstraint("organization_id", "component", "version", name="sbom_component_unique"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    component: Mapped[str] = mapped_column(String(120), nullable=False)
+    version: Mapped[str] = mapped_column(String(60), nullable=False)
+    license: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    supplier: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
