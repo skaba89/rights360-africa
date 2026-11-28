@@ -78,6 +78,10 @@ from app.dw import router as dw_router
 app.include_router(dw_router)
 from app.interop import router as interop_router
 app.include_router(interop_router)
+from app.notifications import router as notifications_router
+app.include_router(notifications_router)
+from app.search import router as search_router
+app.include_router(search_router)
 
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
 def home():

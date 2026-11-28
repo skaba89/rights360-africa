@@ -1446,3 +1446,38 @@ class InteropWebhookDelivery(Base):
     response_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     queued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+# ── PHASE 11: UX/UI premium (migration 0037) ────────────────────────────────
+# Backend surfaces for the UX layer: per-account notifications + user
+# preferences (language FR/EN, theme light/dark). The frontend enhancements
+# (design system, sidebar, i18n, theme toggle, notifications panel, search) are
+# delivered as patches to portal.css / portal.js.
+
+
+class Notification(Base):
+    __tablename__ = "notifications"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("kind IN ('info','warning','success','error')", name="notif_kind_valid"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    account_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False, server_default="info")
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    body: Mapped[str] = mapped_column(String(1000), nullable=False, server_default="")
+    read: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class UserPreference(Base):
+    __tablename__ = "user_preferences"
+    __table_args__ = (
+        ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        CheckConstraint("language IN ('fr','en') AND theme IN ('light','dark')", name="prefs_valid"),
+    )
+    account_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    language: Mapped[str] = mapped_column(String(2), nullable=False, server_default="fr")
+    theme: Mapped[str] = mapped_column(String(10), nullable=False, server_default="light")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
