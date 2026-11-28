@@ -70,6 +70,8 @@ from app.payments import router as payments_router
 app.include_router(payments_router)
 from app.ged import router as ged_router
 app.include_router(ged_router)
+from app.field_mobile import router as field_mobile_router
+app.include_router(field_mobile_router)
 
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
 def home():
