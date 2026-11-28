@@ -18,6 +18,8 @@ jobs:
       - name: Install test dependencies
         working-directory: backend
         run: python -m pip install -r requirements-dev.txt
+      - name: DevSecOps secret scan
+        run: python scripts/secret_scan.py backend/app
       - name: API unit tests
         working-directory: backend
         run: python -m pytest -v --junitxml=test-results.xml --cov=app --cov-report=xml --cov-report=term
@@ -99,6 +101,15 @@ jobs:
       - name: UX integration checks
         run: |
           docker compose run --rm --no-deps -T --user 0 -e RIGHTS360_DISPOSABLE_E2E=1 -v "${PWD}/backend:/workspace:ro" -w /workspace migrate sh -c 'python -m pip install --no-cache-dir -r requirements-dev.txt && PYTHONPATH=/workspace python tests/ux_integration.py'
+      - name: Security integration checks
+        run: |
+          docker compose run --rm --no-deps -T --user 0 -e RIGHTS360_DISPOSABLE_E2E=1 -v "${PWD}/backend:/workspace:ro" -w /workspace migrate sh -c 'python -m pip install --no-cache-dir -r requirements-dev.txt && PYTHONPATH=/workspace python tests/security_integration.py'
+      - name: Ops integration checks
+        run: |
+          docker compose run --rm --no-deps -T --user 0 -e RIGHTS360_DISPOSABLE_E2E=1 -v "${PWD}/backend:/workspace:ro" -w /workspace migrate sh -c 'python -m pip install --no-cache-dir -r requirements-dev.txt && PYTHONPATH=/workspace python tests/ops_integration.py'
+      - name: Commerce integration checks
+        run: |
+          docker compose run --rm --no-deps -T --user 0 -e RIGHTS360_DISPOSABLE_E2E=1 -v "${PWD}/backend:/workspace:ro" -w /workspace migrate sh -c 'python -m pip install --no-cache-dir -r requirements-dev.txt && PYTHONPATH=/workspace python tests/commerce_integration.py'
       - name: Session cap integration checks
         run: |
           docker compose run --rm --no-deps -T --user 0 -e RIGHTS360_DISPOSABLE_E2E=1 -v "${PWD}/backend:/workspace:ro" -w /workspace migrate sh -c 'python -m pip install --no-cache-dir -r requirements-dev.txt && PYTHONPATH=/workspace python tests/session_integration.py'
