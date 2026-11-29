@@ -25,17 +25,14 @@ jobs:
         run: |
           python -m pip install -q bandit
           bandit -r app -lll -q
-      - name: SCA (pip-audit, HIGH/CRITICAL gate with documented derogations)
+      - name: SCA (pip-audit, HIGH/CRITICAL gate — zero derogations)
         working-directory: backend
         run: |
           python -m pip install -q pip-audit
-          # Derogation (limitée, documentée): 4 cryptography CVEs pending a bump to
-          # 49.0.0/50.0.0 (GHSA-537c, PYSEC-2026-3552/3553/3554). The starlette CVEs
-          # were resolved by the FastAPI 0.115->0.165 bump (Dependabot PR #68) and
-          # their ignores removed. New CVEs in any dependency WILL block the release.
-          pip-audit -r requirements.txt -r requirements-dev.txt \
-            --ignore-vuln PYSEC-2026-3554 --ignore-vuln PYSEC-2026-3552 --ignore-vuln PYSEC-2026-3553 \
-            --ignore-vuln GHSA-537c-gmf6-5ccf
+          # No documented derogations: starlette CVEs resolved by FastAPI 0.165
+          # (Dependabot PR #68); cryptography CVEs resolved by the 46->50.0.2 bump.
+          # Any high/critical CVE in any dependency WILL block the release.
+          pip-audit -r requirements.txt -r requirements-dev.txt
       - name: API unit tests
         working-directory: backend
         run: python -m pytest -v --junitxml=test-results.xml --cov=app --cov-report=xml --cov-report=term
