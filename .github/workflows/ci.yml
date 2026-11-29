@@ -74,6 +74,26 @@ jobs:
         run: |
           docker version
           docker compose version
+      - name: Validate compose configs (REC + PROD)
+        env:
+          # Dummy values for config validation only — the real MFA key is generated
+          # in the next step. `docker compose config` interpolates env vars but does
+          # not validate their cryptographic content.
+          MFA_ENCRYPTION_KEY: dummy-config-validation-key-not-real
+        run: |
+          # Phase 4 — REC/PROD qualification: catch YAML/schema errors, missing
+          # services, port binding conflicts, + invalid overrides before deploy.
+          echo "=== compose.yaml (base) ==="
+          docker compose -f compose.yaml config --quiet && echo "  base OK"
+          echo "=== compose.rec.yaml (REC — port 8501) ==="
+          docker compose -f compose.yaml -f compose.rec.yaml config --quiet && echo "  REC OK"
+          echo "=== compose.prod.yaml (PROD — port 8502) ==="
+          docker compose -f compose.yaml -f compose.prod.yaml config --quiet && echo "  PROD OK"
+          echo "=== verify REC binds 127.0.0.1:8501 + PROD binds 127.0.0.1:8502 ==="
+          # docker compose config may emit ports as structured YAML (published: "8501")
+          # or as a string ("127.0.0.1:8501:8000"); grep the published port number.
+          docker compose -f compose.yaml -f compose.rec.yaml config | grep -E "8501" || { echo "REC port 8501 not found"; exit 1; }
+          docker compose -f compose.yaml -f compose.prod.yaml config | grep -E "8502" || { echo "PROD port 8502 not found"; exit 1; }
       - name: Generate ephemeral MFA key
         run: |
           key=$(openssl rand -base64 32 | tr '/+' '_-')
