@@ -91,7 +91,7 @@ jobs:
       - name: Resolve built image ref
         run: echo "TRIVY_IMAGE=$(docker compose images -q api | head -1)" >> $GITHUB_ENV
       - name: Container image scan (trivy, HIGH/CRITICAL gate)
-        uses: aquasecurity/trivy-action@0.24.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ${{ env.TRIVY_IMAGE }}
           severity: HIGH,CRITICAL
