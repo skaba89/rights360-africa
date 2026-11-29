@@ -51,6 +51,7 @@ def main():
     artist = uuid4()
     work = uuid4()
     operator = uuid4()
+    plan_id = uuid4()
     email_a = f"{acc_a}@example.invalid"
     password = "integration-test-password"
     with admin.begin() as conn:
@@ -60,6 +61,10 @@ def main():
                      {"id": acc_a, "email": email_a, "hash": hasher.hash(password)})
         conn.execute(text("INSERT INTO memberships(account_id,organization_id,role) VALUES (:id,:org,'admin')"),
                      {"id": acc_a, "org": org})
+        # Pre-seed a global catalog plan (DSIG-only writes — institution admin can't create plans).
+        conn.execute(text("""INSERT INTO saas_plans(id,organization_id,name,tier,price_minor,currency,billing_cycle,module_set,max_users,max_works,storage_gb,active)
+            VALUES (:id,NULL,'Pro Africa','pro',50000,'XOF','monthly',CAST(:modules AS json),25,10000,20,true)"""),
+            {"id": plan_id, "modules": '{"field":true,"media":true,"finance":true}'})
         conn.execute(text("INSERT INTO artists(id,organization_id,member_number,legal_name,status) VALUES (:id,:org,'M-COM-001','Commerce Artist','active')"),
                      {"id": artist, "org": org})
         conn.execute(text("""INSERT INTO works(id,organization_id,reference,title,category,primary_artist_id,status)
@@ -72,26 +77,26 @@ def main():
         with TestClient(app) as client:
             headers, _ = _enroll(client, email_a, password, org)
 
-            # 1. Plan catalog (create + list).
-            plan = client.post("/api/v1/commerce/plans", headers=headers,
-                               json={"name": "Pro Africa", "tier": "pro", "price_minor": 50000,
-                                     "currency": "XOF", "billing_cycle": "monthly",
-                                     "module_set": {"field": True, "media": True, "finance": True},
-                                     "max_users": 25, "max_works": 10000, "storage_gb": 20}).json()
-            assert plan["tier"] == "pro", plan
+            # 1. Plan catalog — institution admin can READ but NOT create (DSIG-only).
+            create_attempt = client.post("/api/v1/commerce/plans", headers=headers,
+                               json={"name": "Should Fail", "tier": "free", "module_set": {}})
+            assert create_attempt.status_code == 403, create_attempt.text
             plans = client.get("/api/v1/commerce/plans", headers=headers).json()
             assert any(p["tier"] == "pro" for p in plans), plans
 
-            # 2. Subscription (set + get).
+            # 2. Subscription — institution admin can only start trialing (not active/paid).
             sub = client.post("/api/v1/commerce/subscriptions", headers=headers,
-                              json={"plan_id": str(plan["id"]), "status": "active"}).json()
-            assert sub["status"] == "active", sub
+                              json={"plan_id": str(plan_id), "status": "trialing"}).json()
+            assert sub["status"] == "trialing", sub
+            active_attempt = client.post("/api/v1/commerce/subscriptions", headers=headers,
+                              json={"plan_id": str(plan_id), "status": "active"})
+            assert active_attempt.status_code == 403, active_attempt.text
             sub_get = client.get("/api/v1/commerce/subscriptions", headers=headers).json()
             assert sub_get["plan_name"] == "Pro Africa" and sub_get["tier"] == "pro", sub_get
 
             # 3. Quotas (live-computed).
             q = client.get("/api/v1/commerce/quotas", headers=headers).json()
-            assert q["plan_id"] == str(plan["id"]), q
+            assert q["plan_id"] == str(plan_id), q
             qmap = {item["resource"]: item for item in q["quotas"]}
             assert qmap["users"]["used"] == 1 and qmap["users"]["limit"] == 25, q
             assert qmap["works"]["used"] == 1 and qmap["works"]["limit"] == 10000, q
@@ -116,8 +121,8 @@ def main():
             assert any(w["title"] == "Commerce Song" for w in data["works"]), data
             assert any(o["name"] == "Commerce Radio" for o in data["operators"]), data
 
-            print("Commerce integration PASS: plan catalog, subscription (active), quotas (live users/works), "
-                  "demo (synthetic no affiliation), contract (cgu), export (réversibilité JSON)")
+            print("Commerce integration PASS: catalog read-only (create=403), subscription (trialing, active=403), "
+                  "quotas (live users/works), demo (synthetic), contract (cgu), export (réversibilité JSON)")
     finally:
         with admin.begin() as conn:
             for t in ["saas_contracts", "saas_demo_instances", "saas_quota_usage", "saas_subscriptions"]:

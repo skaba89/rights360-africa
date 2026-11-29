@@ -6,8 +6,11 @@ instances (synthetic data, no real affiliation), contract/CGU/SLA acceptance
 ledger, + a data-export endpoint (réversibilité). **"Démo BGDA avec données
 synthétiques, sans logo officiel ni affiliation suggérée."**
 
-RBAC: commerce:read (admin + manager + auditor), commerce:write (admin + manager),
-commerce:admin (admin only — plan catalog management).
+RBAC: commerce:read (admin + manager + auditor), commerce:write (admin + manager).
+Global plan catalog management is DSIG-only via /api/v1/platform/plans
+(require_platform_admin). Institution admins may only start a trialing
+subscription; activating a paid (active) subscription requires DSIG via
+/api/v1/platform/organizations/{org_id}/subscription.
 """
 import json as _json
 from datetime import datetime, timezone, timedelta
@@ -76,28 +79,11 @@ def list_plans(response: Response, identity=Depends(require_permission("commerce
     return [serialize(r) for r in rows]
 
 
-@router.post("/plans", status_code=201)
+@router.post("/plans", status_code=201, deprecated=True)
 def create_plan(payload: PlanData, response: Response,
-                identity=Depends(require_permission("commerce:admin"))):
-    pid = uuid4()
-    try:
-        with tenant_transaction(identity["organization_id"]) as conn:
-            row = conn.execute(text("""INSERT INTO saas_plans(id,organization_id,name,tier,price_minor,currency,billing_cycle,module_set,max_users,max_works,storage_gb)
-                VALUES(:id,NULL,:name,:tier,:price,:cur,:cycle,CAST(:modules AS json),:mu,:mw,:sg)
-                ON CONFLICT (tier) DO UPDATE SET
-                  name=EXCLUDED.name, price_minor=EXCLUDED.price_minor, currency=EXCLUDED.currency,
-                  billing_cycle=EXCLUDED.billing_cycle, module_set=EXCLUDED.module_set,
-                  max_users=EXCLUDED.max_users, max_works=EXCLUDED.max_works, storage_gb=EXCLUDED.storage_gb, active=true
-                RETURNING id,name,tier,price_minor,active"""),
-                {"id": pid, "name": payload.name, "tier": payload.tier, "price": payload.price_minor,
-                 "cur": payload.currency, "cycle": payload.billing_cycle,
-                 "modules": _json.dumps(payload.module_set), "mu": payload.max_users,
-                 "mw": payload.max_works, "sg": payload.storage_gb}).mappings().one()
-            audit(conn, identity, "commerce.plan.created", pid)
-    except Exception as exc:
-        conflict(exc)
-    response.headers["Cache-Control"] = "no-store"
-    return dict(row)
+                identity=Depends(require_permission("commerce:read"))):
+    """Removed: global catalog management is DSIG-only. See POST /api/v1/platform/plans."""
+    raise HTTPException(403, "Global catalog management is DSIG-only. Use POST /api/v1/platform/plans.")
 
 
 # ── Subscriptions ───────────────────────────────────────────────────────────
@@ -116,6 +102,12 @@ def get_subscription(response: Response, identity=Depends(require_permission("co
 @router.post("/subscriptions", status_code=201)
 def set_subscription(payload: SubscriptionData, response: Response,
                      identity=Depends(require_permission("commerce:write"))):
+    """Institution admins may only start a trialing subscription. Activating a
+    paid (active) subscription requires DSIG via
+    POST /api/v1/platform/organizations/{org_id}/subscription."""
+    if payload.status != "trialing":
+        raise HTTPException(403, "Only trialing subscriptions can be self-started; "
+                                 "paid activation requires DSIG via /api/v1/platform/organizations/{org_id}/subscription")
     sid = uuid4()
     period_end = payload.current_period_end or (datetime.now(timezone.utc) + timedelta(days=30))
     try:
@@ -147,10 +139,13 @@ def quotas(response: Response, identity=Depends(require_permission("commerce:rea
     with tenant_transaction(org) as conn:
         sub = conn.execute(text("""SELECT s.plan_id, p.max_users, p.max_works, p.storage_gb
             FROM saas_subscriptions s JOIN saas_plans p ON p.id=s.plan_id
-            WHERE s.organization_id=:org AND s.status IN ('trialing','active') ORDER BY s.started_at DESC LIMIT 1"""),
+            WHERE s.organization_id=:org AND s.status IN ('trialing','active')
+            AND (s.current_period_end IS NULL OR s.current_period_end > now())
+            ORDER BY s.started_at DESC LIMIT 1"""),
             {"org": org}).mappings().one_or_none()
         if sub is None:
-            return {"plan": None, "quotas": [], "note": "No active subscription — free-tier limits apply."}
+            return {"plan": None, "quotas": [], "note": "No active subscription — free-tier limits apply.",
+                    "expired": True}
         users = conn.execute(text("SELECT count(*) FROM memberships WHERE organization_id=:org"), {"org": org}).scalar_one()
         works = conn.execute(text("SELECT count(*) FROM works WHERE organization_id=:org"), {"org": org}).scalar_one()
         operators = conn.execute(text("SELECT count(*) FROM operators WHERE organization_id=:org"), {"org": org}).scalar_one()

@@ -83,8 +83,11 @@ def change_status(organization_id: UUID, payload: OrganizationStatus, token=Depe
         raise HTTPException(status_code=404,detail="Organization not found")
     return {"id":organization_id,"active":payload.active}
 
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
+from typing import Literal
+import json as _json
 from app.organization import MODULES
+from app.tenant import tenant_transaction
 
 class EntitlementUpdate(BaseModel):
     granted: StrictBool
@@ -115,3 +118,93 @@ def set_entitlement(organization_id: UUID,module_key: str,payload: EntitlementUp
     if not found:
         raise HTTPException(status_code=404,detail="Active organization not found")
     return {"module_key":module_key,"granted":payload.granted,"expires_at":expiry}
+
+
+# ── PHASE 1.2: DSIG-only SaaS catalog + subscription activation ─────────────
+# Global plan catalog management + paid subscription activation are DSIG-only
+# (require_platform_admin). Institution admins can only READ the catalog + start
+# a trialing subscription (commerce.py). The RLS policy on saas_plans (migration
+# 0041) blocks institution tenants from writing global catalog rows at the DB
+# level — defense in depth on top of this RBAC gate.
+
+class PlanCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    tier: Literal["free", "starter", "pro", "enterprise"]
+    price_minor: int = Field(ge=0, default=0)
+    currency: str = Field(min_length=3, max_length=3, default="XOF")
+    billing_cycle: Literal["monthly", "yearly"] = "monthly"
+    module_set: dict = Field(default_factory=dict)
+    max_users: int = Field(ge=1, default=5)
+    max_works: int = Field(ge=1, default=1000)
+    storage_gb: int = Field(ge=1, default=1)
+
+
+@router.get("/plans")
+def platform_list_plans(response: Response, token=Depends(platform_token), identity=Depends(require_platform_admin)):
+    """DSIG-only: list all plans (including inactive)."""
+    with get_engine().connect() as conn:
+        rows = conn.execute(text("""SELECT id, name, tier, price_minor, currency, billing_cycle,
+            module_set, max_users, max_works, storage_gb, active
+            FROM saas_plans ORDER BY price_minor""")).mappings().all()
+    response.headers["Cache-Control"] = "no-store"
+    return [dict(r) for r in rows]
+
+
+@router.post("/plans", status_code=201)
+def platform_create_plan(payload: PlanCreate, response: Response, token=Depends(platform_token), identity=Depends(require_platform_admin)):
+    """DSIG-only: create or update a global catalog plan (organization_id=NULL).
+
+    Operates WITHOUT tenant_transaction so app.tenant_id is unset — the saas_plans
+    RLS write policy (migration 0041) allows global writes only in this context."""
+    pid = uuid4()
+    try:
+        with get_engine().begin() as conn:
+            row = conn.execute(text("""INSERT INTO saas_plans(id,organization_id,name,tier,price_minor,currency,billing_cycle,module_set,max_users,max_works,storage_gb)
+                VALUES(:id,NULL,:name,:tier,:price,:cur,:cycle,CAST(:modules AS json),:mu,:mw,:sg)
+                ON CONFLICT (tier) DO UPDATE SET
+                  name=EXCLUDED.name, price_minor=EXCLUDED.price_minor, currency=EXCLUDED.currency,
+                  billing_cycle=EXCLUDED.billing_cycle, module_set=EXCLUDED.module_set,
+                  max_users=EXCLUDED.max_users, max_works=EXCLUDED.max_works, storage_gb=EXCLUDED.storage_gb, active=true
+                RETURNING id,name,tier,price_minor,active"""),
+                {"id": pid, "name": payload.name, "tier": payload.tier, "price": payload.price_minor,
+                 "cur": payload.currency, "cycle": payload.billing_cycle,
+                 "modules": _json.dumps(payload.module_set), "mu": payload.max_users,
+                 "mw": payload.max_works, "sg": payload.storage_gb}).mappings().one()
+    except (IntegrityError, ProgrammingError) as exc:
+        translate_db_error(exc)
+    response.headers["Cache-Control"] = "no-store"
+    return dict(row)
+
+
+class SubscriptionActivate(BaseModel):
+    plan_id: UUID
+    status: Literal["active", "past_due", "canceled"] = "active"
+    period_days: int = Field(ge=1, le=3650, default=30)
+
+
+@router.post("/organizations/{organization_id}/subscription", status_code=201)
+def platform_activate_subscription(organization_id: UUID, payload: SubscriptionActivate, response: Response, token=Depends(platform_token), identity=Depends(require_platform_admin)):
+    """DSIG-only: activate (or update) a paid subscription for an institution.
+
+    Institution admins can only self-start trialing subscriptions (commerce.py);
+    activating a paid (active) subscription requires this DSIG-only endpoint."""
+    period_end = datetime.now(timezone.utc) + timedelta(days=payload.period_days)
+    try:
+        with tenant_transaction(organization_id) as conn:
+            plan = conn.execute(text("SELECT 1 FROM saas_plans WHERE id=:pid AND active=true"),
+                                {"pid": payload.plan_id}).scalar_one_or_none()
+            if plan is None:
+                raise HTTPException(status_code=404, detail="Plan not found")
+            row = conn.execute(text("""INSERT INTO saas_subscriptions(id,organization_id,plan_id,status,started_at,current_period_end)
+                VALUES(:id,:org,:pid,:status,now(),:pe)
+                ON CONFLICT (organization_id) DO UPDATE SET
+                  plan_id=EXCLUDED.plan_id, status=EXCLUDED.status, current_period_end=EXCLUDED.current_period_end, canceled_at=NULL
+                RETURNING id,plan_id,status,current_period_end"""),
+                {"id": uuid4(), "org": organization_id, "pid": payload.plan_id,
+                 "status": payload.status, "pe": period_end}).mappings().one()
+    except HTTPException:
+        raise
+    except (IntegrityError, ProgrammingError) as exc:
+        translate_db_error(exc)
+    response.headers["Cache-Control"] = "no-store"
+    return dict(row)
