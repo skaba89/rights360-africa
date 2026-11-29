@@ -63,8 +63,8 @@ def main():
                      {"id": acc_a, "org": org})
         # Pre-seed a global catalog plan (DSIG-only writes — institution admin can't create plans).
         conn.execute(text("""INSERT INTO saas_plans(id,organization_id,name,tier,price_minor,currency,billing_cycle,module_set,max_users,max_works,storage_gb,active)
-            VALUES (:id,NULL,'Pro Africa','pro',50000,'XOF','monthly','{"field":true,"media":true,"finance":true}'::json,25,10000,20,true)"""),
-            {"id": plan_id})
+            VALUES (:id,NULL,'Pro Africa','pro',50000,'XOF','monthly',CAST(:modules AS json),25,10000,20,true)"""),
+            {"id": plan_id, "modules": '{"field":true,"media":true,"finance":true}'})
         conn.execute(text("INSERT INTO artists(id,organization_id,member_number,legal_name,status) VALUES (:id,:org,'M-COM-001','Commerce Artist','active')"),
                      {"id": artist, "org": org})
         conn.execute(text("""INSERT INTO works(id,organization_id,reference,title,category,primary_artist_id,status)

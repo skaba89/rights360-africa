@@ -61,7 +61,7 @@ def main():
                          {"id": aid, "org": oid})
         # Global catalog plan (DSIG-only writes).
         conn.execute(text("""INSERT INTO saas_plans(id,organization_id,name,tier,price_minor,currency,billing_cycle,module_set,max_users,max_works,storage_gb,active)
-            VALUES (:id,NULL,'Pro','pro',50000,'XOF','monthly','{}'::json,25,10000,20,true)"""), {"id": plan_id})
+            VALUES (:id,NULL,'Pro','pro',50000,'XOF','monthly',CAST(:modules AS json),25,10000,20,true)"""), {"id": plan_id, "modules": "{}"})
         # Org B has a contract + subscription (should NOT leak to org A).
         conn.execute(text("""INSERT INTO saas_subscriptions(id,organization_id,plan_id,status,current_period_end)
             VALUES (:id,:org,:pid,'active',now() + interval '30 days')"""),
