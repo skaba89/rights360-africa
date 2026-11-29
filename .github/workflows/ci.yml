@@ -68,6 +68,11 @@ jobs:
           docker version
           docker compose version
       - name: Validate compose configs (REC + PROD)
+        env:
+          # Dummy values for config validation only — the real MFA key is generated
+          # in the next step. `docker compose config` interpolates env vars but does
+          # not validate their cryptographic content.
+          MFA_ENCRYPTION_KEY: dummy-config-validation-key-not-real
         run: |
           # Phase 4 — REC/PROD qualification: catch YAML/schema errors, missing
           # services, port binding conflicts, + invalid overrides before deploy.
