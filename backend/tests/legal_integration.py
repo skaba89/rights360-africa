@@ -34,7 +34,7 @@ def _enroll(client, email, password, org):
     totp = pyotp.TOTP(secret)
     step = int(time.time() // 30)
     confirmed = client.post("/api/v1/auth/mfa/confirm", headers=h,
-                            json={"password": password, "otp": totp.at((step - 1) * 30)})
+                            json={"password": password, "otp": totp.at(step * 30)})
     assert confirmed.status_code == 200, confirmed.text
     # sessions wiped on confirm -> re-login with a fresh TOTP (current step)
     resp = client.post("/api/v1/auth/login", json={**payload, "otp": totp.at(step * 30)})
