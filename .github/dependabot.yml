@@ -1,0 +1,33 @@
+# PHASE 2 — Dependabot: automated dependency updates for the DevSecOps program.
+# Proposes PRs to bump pip (backend), github-actions, and docker base images.
+# The pip-audit CI step (ci.yml) blocks on NEW high/critical CVEs; Dependabot
+# keeps dependencies current so the documented derogations shrink over time.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: "/backend"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels: ["dependencies", "security"]
+    commit-message:
+      prefix: "chore(deps)"
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+    labels: ["dependencies", "ci"]
+    commit-message:
+      prefix: "chore(ci-deps)"
+  - package-ecosystem: docker
+    directory: "/backend"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+    labels: ["dependencies", "docker"]
+    commit-message:
+      prefix: "chore(docker-deps)"
