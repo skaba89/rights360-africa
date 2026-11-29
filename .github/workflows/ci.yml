@@ -105,6 +105,17 @@ jobs:
         run: docker compose build
       - name: Start and wait for health
         run: docker compose up -d --wait --wait-timeout 120
+      - name: Resolve built image ref
+        run: echo "TRIVY_IMAGE=$(docker compose images -q api | head -1)" >> $GITHUB_ENV
+      - name: Container image scan (trivy, HIGH/CRITICAL gate)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ env.TRIVY_IMAGE }}
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+          ignore-unfixed: true
+          format: table
+          trivyignores: .trivyignore
       - name: HTTP smoke test
         run: curl --fail --silent --show-error --retry 5 --retry-connrefused --max-time 10 http://127.0.0.1:8500/healthz
       - name: Database readiness
