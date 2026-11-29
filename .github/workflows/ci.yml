@@ -43,14 +43,14 @@ jobs:
         run: python -m pytest -v --junitxml=test-results.xml --cov=app --cov-report=xml --cov-report=term
       - name: Upload test report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: api-test-results
           path: backend/test-results.xml
           if-no-files-found: ignore
       - name: Upload coverage report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: api-coverage
           path: backend/coverage.xml
@@ -178,7 +178,7 @@ jobs:
           cat diagnostics/compose-ps.txt diagnostics/compose-logs.txt
       - name: Upload diagnostics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: docker-diagnostics
           path: diagnostics/
