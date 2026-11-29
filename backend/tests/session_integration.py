@@ -47,7 +47,7 @@ def main():
             totp = pyotp.TOTP(setup.json()["secret"])
             step = int(time.time() // 30)
             confirmed = client.post("/api/v1/auth/mfa/confirm", headers=headers,
-                                    json={"password": password, "otp": totp.at((step - 1) * 30)})
+                                    json={"password": password, "otp": totp.at(step * 30)})
             assert confirmed.status_code == 200, confirmed.text
 
             # Login with OTP MAX_SESSIONS+1 times; the oldest must be revoked.
