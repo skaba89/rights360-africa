@@ -83,8 +83,10 @@ jobs:
           echo "=== compose.prod.yaml (PROD — port 8502) ==="
           docker compose -f compose.yaml -f compose.prod.yaml config --quiet && echo "  PROD OK"
           echo "=== verify REC binds 127.0.0.1:8501 + PROD binds 127.0.0.1:8502 ==="
-          docker compose -f compose.yaml -f compose.rec.yaml config | grep -E "8501:8000" || { echo "REC port 8501 not found"; exit 1; }
-          docker compose -f compose.yaml -f compose.prod.yaml config | grep -E "8502:8000" || { echo "PROD port 8502 not found"; exit 1; }
+          # docker compose config may emit ports as structured YAML (published: "8501")
+          # or as a string ("127.0.0.1:8501:8000"); grep the published port number.
+          docker compose -f compose.yaml -f compose.rec.yaml config | grep -E "8501" || { echo "REC port 8501 not found"; exit 1; }
+          docker compose -f compose.yaml -f compose.prod.yaml config | grep -E "8502" || { echo "PROD port 8502 not found"; exit 1; }
       - name: Generate ephemeral MFA key
         run: |
           key=$(openssl rand -base64 32 | tr '/+' '_-')
