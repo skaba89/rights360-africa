@@ -60,6 +60,10 @@ def main():
                      {"id": acc_a, "email": email_a, "hash": hasher.hash(password)})
         conn.execute(text("INSERT INTO memberships(account_id,organization_id,role) VALUES (:id,:org,'admin')"),
                      {"id": acc_a, "org": org_a})
+        # Enable the artists + works modules for org A (endpoints gate on require_enabled_module).
+        for mod in ("artists", "works", "licenses", "royalties"):
+            conn.execute(text("INSERT INTO module_entitlements(organization_id,module_key,granted) VALUES (:org,:mod,true) ON CONFLICT DO NOTHING"),
+                         {"org": org_a, "mod": mod})
         # Org A artist + work (A owns these).
         conn.execute(text("INSERT INTO artists(id,organization_id,member_number,legal_name,status) VALUES (:id,:org,'M-BOL-A','Alpha Artist','active')"),
                      {"id": artist_a, "org": org_a})
@@ -113,6 +117,7 @@ def main():
                 conn.execute(text("DELETE FROM works WHERE organization_id=:org"), {"org": oid})
                 conn.execute(text("DELETE FROM artists WHERE organization_id=:org"), {"org": oid})
                 conn.execute(text("DELETE FROM audit_events WHERE organization_id=:org"), {"org": oid})
+            conn.execute(text("DELETE FROM module_entitlements WHERE organization_id=:org"), {"org": org_a})
             conn.execute(text("DELETE FROM auth_sessions WHERE account_id=:a"), {"a": acc_a})
             conn.execute(text("DELETE FROM mfa_recovery_codes WHERE account_id=:a"), {"a": acc_a})
             conn.execute(text("DELETE FROM account_mfa WHERE account_id=:a"), {"a": acc_a})
