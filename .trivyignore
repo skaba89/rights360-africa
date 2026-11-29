@@ -12,10 +12,3 @@
 # Removal: bump the base image to python:3.12-slim-trixie (or python:3.13-slim)
 #          in the Dockerfile — a separate base-image-bump lot.
 CVE-2026-124851
-
-# cryptography — CVE-2026-69247 (HIGH, PKCS#7) + CVE-2026-69249 (HIGH, Duplicate)
-# Reason: cryptography is pinned at 46.0.7 on main; the fix is 50.0.0/49.0.0.
-# Removal: PR #74 (fix/p3c-crypto50) bumps cryptography to 50.0.2 and removes
-#          these entries. Once #74 merges, delete these two lines.
-CVE-2026-69247
-CVE-2026-69249
