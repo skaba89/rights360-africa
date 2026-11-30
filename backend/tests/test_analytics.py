@@ -64,7 +64,10 @@ class TestRouterConfig:
         assert "analytics" in router.tags
 
     def test_summary_route_registered(self):
-        routes = [r for r in router.routes if getattr(r, "path", None) == "/summary"]
+        # FastAPI stores the route path WITH the router prefix applied, so the
+        # path is "/api/v1/analytics/summary" (not the bare "/summary").
+        routes = [r for r in router.routes
+                  if getattr(r, "path", None) == "/api/v1/analytics/summary"]
         assert len(routes) == 1
         assert "GET" in routes[0].methods
 
