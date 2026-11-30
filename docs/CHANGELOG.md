@@ -6,6 +6,43 @@ Dates are UTC. Commit SHAs reference `skaba89/rights360-africa` on `main`.
 
 ## [Unreleased] — 2026-11-30
 
+### Added — Phase 20 (ops docs + SCA hardening + dev tooling + coverage)
+- `scripts/local_lint.sh` — local SAST + secret-scan gate mirroring the CI api
+  job (AST syntax check on `backend/app/*.py`, `scripts/secret_scan.py`, Bandit
+  `-ll` HIGH gate). Auto-installs Bandit from `requirements-dev.txt` if missing.
+  Complements `scripts/local_coverage.sh` for a full local pre-push loop. (#104,
+  `c3e2f96`)
+- `backend/tests/test_login_limits.py` — deepened from a 7-line smoke test to
+  full coverage of the login rate-limit gate: `bucket_key` (pure sha256 — kind
+  prefix literal, determinism, length ≤80, no plaintext, edge cases empty/
+  unicode/long) + `reserve_login` (mocked `get_engine` — peer limit 100 /
+  account limit 10, 429 + `Retry-After: 60` + `Cache-Control: no-store`, SQL
+  upsert, email normalized before hashing). Pure (no DB). (#105, `c6aed09`)
+- `docs/DEPLOYMENT.md` — DEV/REC/PROD deployment guide: environment matrix,
+  configuration variables (`RUNTIME_DB_PASSWORD`, `MFA_ENCRYPTION_KEY`,
+  `RIGHTS360_DEV_BOOTSTRAP`), DEV/REC/PROD roll flows, first-admin bootstrap
+  (interactive `bootstrap_account` in PROD), rollback (image revert + Alembic
+  `downgrade -1`), post-deployment verification checklist. Cross-links to
+  OPERATIONS.md, OVH.md, ADMIN_BOOTSTRAP.md, ARCHITECTURE.md. (#106, `328c6a1`)
+- `docs/RUNBOOK.md` — incident-response runbook: severity SEV1-4, escalation
+  (regulator notification under Loi guinéenne n°042/2024 for personal-data
+  breach), 5 common incidents (DB `/readyz` 503, login rate-limit storm, MFA
+  key rotation, new Trivy CVE, suspected tenant data leak), blameless
+  post-mortem template, customer-facing communication template. (#107,
+  `b077ef3`)
+
+### Changed — Phase 20 (SCA: base image + zero derogations)
+- `backend/Dockerfile` — base image bumped from `python:3.12-slim` (Debian 12
+  /bookworm) to `python:3.12-slim-trixie` (Debian 13/trixie). Added an
+  `apt-get install --only-upgrade libzstd1` step that pulls the fixed
+  `1.5.7+dfsg-1+deb13u1` from the Debian 13 security repo. The trixie base
+  image alone still ships the vulnerable `1.5.7+dfsg-1`; the apt-upgrade step
+  is what actually patches CVE-2026-124851 (HIGH, Information Disclosure via
+  Uninitialized memory). `.trivyignore` is now at **ZERO derogations** — the
+  Trivy HIGH/CRITICAL gate scans a trixie image with no tracked exceptions.
+  (#108, `fda165c`; first attempt `#358` failed the Trivy gate, fixed in
+  `#368`)
+
 ### Added — Phase 3g-i coverage (unit tests, pure, no DB)
 - `backend/tests/test_models.py` — SQLAlchemy ORM metadata introspection for
   the 104-class schema: `Base` is `DeclarativeBase`, ≥90 tables loaded,
