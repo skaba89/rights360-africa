@@ -4,11 +4,10 @@
 # derogations; these are temporary, tracked exceptions.
 #
 # Format: one CVE ID per line; comments start with #.
-
-# libzstd1 — CVE-2026-124851 (HIGH, Information Disclosure via Uninitialized memory)
-# Reason: the fix (1.5.7+dfsg-1+deb13u1) is in Debian 13/trixie, but the base
-#         image python:3.12-slim is on Debian 12/bookworm where apt cannot
-#         upgrade to the fixed version.
-# Removal: bump the base image to python:3.12-slim-trixie (or python:3.13-slim)
-#          in the Dockerfile — a separate base-image-bump lot.
-CVE-2026-124851
+#
+# Current state: ZERO derogations. The base image was bumped from
+# python:3.12-slim (Debian 12/bookworm) to python:3.12-slim-trixie
+# (Debian 13/trixie) in the Dockerfile, which ships libzstd1 1.5.7+dfsg-1+deb13u1
+# and resolves the former CVE-2026-124851 (HIGH, Information Disclosure via
+# Uninitialized memory). Any new HIGH/CRITICAL finding must be fixed at the
+# source or blocked here ONLY with a documented reason + removal condition.
