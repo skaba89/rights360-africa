@@ -1,4 +1,4 @@
-FROM python:3.12-slim-trixie
+FROM python:3.15-slim-trixie
 WORKDIR /app
 # Patch libzstd1 to the fixed deb13u1 version (CVE-2026-124851, HIGH). The trixie
 # base image ships 1.5.7+dfsg-1 (still vulnerable); the fix 1.5.7+dfsg-1+deb13u1
